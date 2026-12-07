@@ -216,7 +216,13 @@ k3s.enable_in_cluster_config(service_names=['my-operator', 'my-controller'])
 
 ## Wire-When Rules
 
-This composable does not export wire-when rules. Instead, other composables (like Grafana) define how they wire to k3s-apiserver when it's present.
+### When `grafana` is loaded
+
+Grafana gets the Kubernetes aggregator and API server feature toggles, `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`, and `GF_GRAFANA_APISERVER_KUBERNETES_AGGREGATOR_ENABLED`.
+
+The aggregator is on by default. To turn it off, set `K3S_GRAFANA_AGGREGATOR_ENABLED=false` in the environment that runs Docker Compose (for example with `os.putenv()` in your Tiltfile). grafana-enterprise 13.3.x needs this, because turning on the aggregator there also turns on CAP token auth, and Grafana fails at startup with `missing required token`. grafana/grafana-enterprise#14595 fixes this in later versions.
+
+Grafana's own wire-when rules (in the grafana composable) mount the k3s certificates and configure the aggregator.
 
 ## Usage Examples
 
