@@ -609,7 +609,9 @@ def cc_wire_when(cc):
                         # These require the proxy client certificates mounted by grafana's wire_when
                         # NOTE: compose_composer will concatenate this with existing toggles
                         'GF_FEATURE_TOGGLES_ENABLE': 'kubernetesAggregator,grafanaAPIServerEnsureKubectlAccess',
-                        'GF_GRAFANA_APISERVER_KUBERNETES_AGGREGATOR_ENABLED': 'true',
+                        # Set K3S_GRAFANA_AGGREGATOR_ENABLED=false in the environment to turn it off.
+                        # grafana-enterprise 13.3.x crash-loops with it on (CAP token auth is turned on too).
+                        'GF_GRAFANA_APISERVER_KUBERNETES_AGGREGATOR_ENABLED': '${K3S_GRAFANA_AGGREGATOR_ENABLED:-true}',
                         # Provide Kubernetes service discovery for plugins using in-cluster config
                         # (e.g., plugins with kubeconfig: cluster in their provisioning)
                         'KUBERNETES_SERVICE_HOST': 'k3s-apiserver',

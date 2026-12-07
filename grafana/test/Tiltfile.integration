@@ -128,6 +128,8 @@ if __file__ == config.main_path:
     assert_contains(staged_content, "GF_GRAFANA_APISERVER_PROXY_CLIENT_KEY_FILE:", "Proxy client key file configured")
     assert_contains(staged_content, "GF_GRAFANA_APISERVER_REMOTE_SERVICES_FILE: /etc/kubernetes/pki/aggregator-config.yaml", "Remote services file configured")
 
+    assert_contains(staged_content, "GF_GRAFANA_APISERVER_KUBERNETES_AGGREGATOR_ENABLED: ${K3S_GRAFANA_AGGREGATOR_ENABLED:-true}", "Aggregator flag can be overridden with K3S_GRAFANA_AGGREGATOR_ENABLED")
+
     print("\nChecking k3s-apiserver wire-when volumes:")
 
     # Verify k3s-certs volume mount
