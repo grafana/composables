@@ -31,6 +31,9 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
     restart: unless-stopped
+    # Grafana's main process. compose_composer runs every x-cc-startup step that other
+    # composables add (for example waiting for a plugin build), then execs this.
+    x-cc-exec: ['/run.sh']
     healthcheck:
       test: ['CMD-SHELL', 'curl -f http://localhost:3000/api/health || exit 1']
       interval: 10s
