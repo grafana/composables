@@ -21,6 +21,7 @@ A lightweight Kubernetes API server for local development using K3s. This compos
 | `traefik` | Webhook proxy with network aliases for operators | 8080 (dashboard), 443 (webhooks) |
 | `crd-loader` | Watches CRD directories and applies them to k3s | - |
 | `kubeconfig-sync` | Syncs kubeconfig from container to host filesystem | - |
+| `grafana-router-token-exchange` | Fake token exchange for Grafana's router (only with `enable_grafana_router()`) | - |
 
 ## Volumes
 
@@ -213,6 +214,35 @@ Inject `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` environment varia
 ```python
 k3s.enable_in_cluster_config(service_names=['my-operator', 'my-controller'])
 ```
+
+### `enable_grafana_router()`
+
+Let Grafana's router serve API groups from k3s. Use it only in stacks that turn on Grafana's `appplugins.registerAPIServer` feature flag.
+
+With that flag on, Grafana's router replaces the Kubernetes aggregator. The aggregator authenticates to k3s with a client certificate. The router signs each request with a token from a token exchange instead, and k3s does not accept such a token by default. This helper:
+
+- starts `grafana-router-token-exchange`, which always answers with one fixed token
+- makes k3s accept that token, as a user in `system:masters`
+- sets `GF_GRPC_CLIENT_AUTHENTICATION_TOKEN`, `GF_GRPC_CLIENT_AUTHENTICATION_TOKEN_EXCHANGE_URL` and `GF_GRAFANA_APISERVER_REMOTE_SERVICES_INSECURE` on Grafana
+
+**Example:**
+```python
+modifications=[
+    k3s.enable_grafana_router(),
+    grafana.set_stack_id(1001),
+    grafana.register_aggregator_config(api_groups=[
+        {'group': 'myapp.ext.grafana.com', 'version': 'v1alpha1'},
+    ]),
+]
+```
+
+**Your stack must also:**
+- use Grafana Enterprise 13.4.0 or later
+- turn on `appplugins.registerAPIServer`, in goff if goff is loaded, because Grafana then reads feature flags from goff
+- set a stack ID with `grafana.set_stack_id()`, because Grafana does not start without one in this setup
+- for each `*.grafana.app` group, turn on the `aggregation.<group-with-dashes>.enabled` flag in goff
+
+**Security:** this is for local development and CI only. The token is a public constant, not a secret. Anyone who can reach the k3s port has full access to that k3s. k3s sees every request from Grafana as the same admin user, so k3s RBAC rules do not limit Grafana users.
 
 ## Wire-When Rules
 

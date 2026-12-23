@@ -1,0 +1,94 @@
+# Live integration test for enable_grafana_router()
+# Run with: tilt ci -f Tiltfile.integration-grafana-router (from this directory)
+#
+# Starts k3s and Grafana with the appplugins.registerAPIServer flag on. Grafana's
+# router then replaces the aggregator. The test writes and reads a custom resource
+# that is stored in k3s, through Grafana.
+
+COMPOSABLES_URL = os.getenv('COMPOSABLES_URL', 'file://' + os.path.abspath(os.path.dirname(__file__) + '/../..'))
+COMPOSE_COMPOSER_URL = os.getenv('COMPOSE_COMPOSER_URL', 'https://github.com/grafana/tilt-extensions')
+COMPOSE_COMPOSER_REF = os.getenv('COMPOSE_COMPOSER_REF', 'main')
+
+# Only Grafana Enterprise serves API groups from another API server. Pinned, so that
+# a new Grafana release cannot break this test.
+os.putenv('GRAFANA_IMAGE', 'grafana/grafana-enterprise')
+os.putenv('GRAFANA_VERSION', os.getenv('GRAFANA_ROUTER_TEST_VERSION', '13.4.1'))
+
+if __file__ == config.main_path:
+    if COMPOSE_COMPOSER_URL.startswith('file://'):
+        v1alpha1.extension_repo(name='grafana-tilt-extensions', url=COMPOSE_COMPOSER_URL)
+    else:
+        v1alpha1.extension_repo(name='grafana-tilt-extensions', url=COMPOSE_COMPOSER_URL, ref=COMPOSE_COMPOSER_REF)
+    v1alpha1.extension(name='compose_composer', repo_name='grafana-tilt-extensions', repo_path='compose_composer')
+
+load('ext://compose_composer', 'cc_init')
+
+allow_k8s_contexts(k8s_context())
+
+def cc_export(cc):
+    k3s = cc.use('k3s-apiserver', labels=['k8s'])
+    grafana = cc.use('grafana', labels=['grafana'])
+
+    return cc.create(
+        'k3s-grafana-router-test',
+        os.path.dirname(__file__) + '/docker-compose.yaml',
+        labels=['test'],
+        modifications=[
+            k3s.enable_grafana_router(),
+            # A second call, as when two composables in one stack need the router
+            k3s.enable_grafana_router(),
+            k3s.register_crds(crd_paths=[os.path.dirname(__file__) + '/fixtures']),
+            k3s.create_namespace(namespace_specs=[{'name': 'stacks-1001'}]),
+            grafana.set_stack_id(1001),
+            grafana.configure_admin(username='admin', password='admin'),
+            grafana.register_environment({'GF_FEATURE_TOGGLES_ENABLE': 'appplugins.registerAPIServer'}),
+            grafana.register_aggregator_config(api_groups=[
+                {'group': 'routertest.ext.grafana.com', 'version': 'v1alpha1'},
+            ]),
+        ],
+    )
+
+if __file__ == config.main_path:
+    cc = cc_init('k3s-grafana-router-test', composables_url=COMPOSABLES_URL)
+
+    master = cc.generate_master_compose(
+        cc_export(cc),
+        cc.parse_cli_plugins(),
+    )
+
+    cc.docker_compose(master)
+
+    local_resource(
+        'verify-grafana-router',
+        cmd='''
+set -e
+WIDGETS="apis/routertest.ext.grafana.com/v1alpha1/namespaces/stacks-1001/widgets"
+GRAFANA="http://localhost:${GRAFANA_PORT:-3000}/$WIDGETS"
+K3S="https://localhost:${K3S_API_SERVER_PORT:-6443}/$WIDGETS"
+TOKEN="dev-only-grafana-router-token"
+BODY='{"apiVersion":"routertest.ext.grafana.com/v1alpha1","kind":"Widget","metadata":{"name":"blue"},"spec":{"color":"blue"}}'
+
+wait_for() {
+  DESC=$1; shift
+  RETRIES=0
+  until "$@" > /dev/null 2>&1; do
+    RETRIES=$((RETRIES + 1))
+    if [ $RETRIES -ge 90 ]; then echo "  [FAIL] $DESC"; "$@" || true; exit 1; fi
+    sleep 2
+  done
+  echo "  [PASS] $DESC"
+}
+
+wait_for "k3s accepts the dev-only token" curl -sSfk -H "Authorization: Bearer $TOKEN" "$K3S"
+wait_for "Grafana lists a group that k3s serves" curl -sSf -u admin:admin "$GRAFANA"
+wait_for "Grafana creates an object in k3s" curl -sSf -u admin:admin -H 'Content-Type: application/json' -d "$BODY" "$GRAFANA"
+wait_for "The object is stored in k3s" curl -sSfk -H "Authorization: Bearer $TOKEN" "$K3S/blue"
+
+CODE=$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer not-the-token" "$K3S")
+if [ "$CODE" != "401" ]; then echo "  [FAIL] k3s answers $CODE to another token, expected 401"; exit 1; fi
+echo "  [PASS] k3s refuses another token"
+echo "ALL INTEGRATION TESTS PASSED"
+''',
+        resource_deps=['grafana', 'k3s-apiserver'],
+        labels=['test'],
+    )

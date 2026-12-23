@@ -160,6 +160,36 @@ echo 'Namespaces created successfully'
         },
     }
 
+def enable_grafana_router():
+    """
+    Let Grafana's router reach k3s-apiserver with a dev-only token.
+    """
+    config_dir = os.path.abspath(os.path.dirname(__file__) + '/../grafana-router')
+    return {
+        'services': {
+            'k3s-apiserver': {
+                'volumes': [
+                    # A config drop-in, because a 'command' override would replace the whole command.
+                    config_dir + '/k3s-config.yaml:/etc/rancher/k3s/config.yaml.d/grafana-router.yaml:ro',
+                    config_dir + '/tokens.csv:/etc/grafana-router/tokens.csv:ro',
+                ],
+            },
+            'grafana-router-token-exchange': {
+                'image': 'nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de',
+                'volumes': [
+                    config_dir + '/token-exchange.conf:/etc/nginx/conf.d/default.conf:ro',
+                ],
+                'restart': 'unless-stopped',
+            },
+        },
+        '_grafana_environment': {
+            # Grafana requires a value. The fake token exchange does not check it.
+            'GF_GRPC_CLIENT_AUTHENTICATION_TOKEN': 'dev-only-token-exchange-token',
+            'GF_GRPC_CLIENT_AUTHENTICATION_TOKEN_EXCHANGE_URL': 'http://grafana-router-token-exchange:8080/v1/sign-access-token',
+            'GF_GRAFANA_APISERVER_REMOTE_SERVICES_INSECURE': 'true',
+        },
+    }
+
 # ============================================================================
 # Test Helpers
 # ============================================================================
@@ -452,6 +482,39 @@ def test_create_namespace_real_world_slo():
     print("  [PASS] test_create_namespace_real_world_slo")
 
 # ============================================================================
+# enable_grafana_router Tests
+# ============================================================================
+
+def test_enable_grafana_router_services():
+    """Test the k3s and token exchange services."""
+    services = enable_grafana_router()['services']
+    assert_equals(sorted(services.keys()), ['grafana-router-token-exchange', 'k3s-apiserver'], "Should not define the grafana service")
+    assert_true('command' not in services['k3s-apiserver'], "Should not replace the k3s command")
+    assert_true('ports' not in services['grafana-router-token-exchange'], "Should not publish the token exchange")
+    print("  [PASS] test_enable_grafana_router_services")
+
+def test_enable_grafana_router_files_exist():
+    """Test that every mounted file exists."""
+    for service in enable_grafana_router()['services'].values():
+        for volume in service['volumes']:
+            assert_true(os.path.exists(volume.split(':')[0]), "Should exist: " + volume)
+    print("  [PASS] test_enable_grafana_router_files_exist")
+
+def test_enable_grafana_router_same_token():
+    """Test that k3s accepts the token that the token exchange returns."""
+    config_dir = os.path.abspath(os.path.dirname(__file__) + '/../grafana-router')
+    token = str(read_file(config_dir + '/tokens.csv')).split(',')[0]
+    assert_in('"token":"' + token + '"', str(read_file(config_dir + '/token-exchange.conf')), "Should return the token in tokens.csv")
+    print("  [PASS] test_enable_grafana_router_same_token")
+
+def test_enable_grafana_router_grafana_environment():
+    """Test the marker for the grafana composable."""
+    env = enable_grafana_router()['_grafana_environment']
+    assert_in('//grafana-router-token-exchange:8080/', env['GF_GRPC_CLIENT_AUTHENTICATION_TOKEN_EXCHANGE_URL'], "Should use the token exchange service")
+    assert_true(env['GF_GRPC_CLIENT_AUTHENTICATION_TOKEN'], "Should set a token")
+    print("  [PASS] test_enable_grafana_router_grafana_environment")
+
+# ============================================================================
 # Run All Tests
 # ============================================================================
 
@@ -484,6 +547,12 @@ def run_tests():
     test_create_namespace_deterministic_hash()
     test_create_namespace_kubeconfig_patching()
     test_create_namespace_real_world_slo()
+
+    print("\n=== enable_grafana_router Tests ===")
+    test_enable_grafana_router_services()
+    test_enable_grafana_router_files_exist()
+    test_enable_grafana_router_same_token()
+    test_enable_grafana_router_grafana_environment()
 
     print("\n" + "=" * 50)
     print("All tests passed!")
