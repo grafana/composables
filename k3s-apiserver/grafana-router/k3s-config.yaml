@@ -1,0 +1,4 @@
+# k3s config drop-in, mounted only by enable_grafana_router(). Dev only.
+# Makes k3s accept the fixed token in tokens.csv.
+kube-apiserver-arg+:
+  - token-auth-file=/etc/grafana-router/tokens.csv

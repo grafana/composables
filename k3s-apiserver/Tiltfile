@@ -12,6 +12,7 @@
 #   create_namespace(cc, ...)    - Generate compose_overrides to create Kubernetes namespaces
 #   copy_kubeconfig_local(cc, ...) - Create local_resource to copy kubeconfig to local path
 #   enable_in_cluster_config(cc, ...) - Inject KUBERNETES_SERVICE_HOST/PORT for services
+#   enable_grafana_router(cc)    - Let Grafana's router reach k3s with a dev-only token
 
 def cc_export(cc):
     """Returns the plugin struct for compose_composer.
@@ -525,6 +526,69 @@ def enable_in_cluster_config(cc, service_names):
         'services': services_config,
     }
 
+def enable_grafana_router(cc):
+    """
+    Let Grafana's router serve API groups from k3s-apiserver. Dev only.
+
+    With the feature flag appplugins.registerAPIServer on, Grafana's router replaces
+    the kube aggregator. The aggregator authenticates to k3s with a client certificate.
+    The router instead signs each request with a token from a token exchange. This helper:
+
+    1. Starts grafana-router-token-exchange, which always answers with one fixed token.
+    2. Makes k3s accept that token, as a user in system:masters.
+    3. Points Grafana at the token exchange and skips TLS verification for k3s.
+
+    The token is a public constant, not a secret. Anyone who can reach the k3s port has
+    full access to that k3s, so do not use this helper outside local development and CI.
+
+    Does nothing for Grafana when the grafana composable is not loaded. More than one
+    composable can call it in the same stack.
+
+    The caller must also turn on the feature flags, register its API groups with
+    grafana.register_aggregator_config() and set a stack ID with grafana.set_stack_id().
+
+    Args:
+        cc: Orchestrator's cc struct (injected by compose_composer)
+
+    Returns:
+        Dict with compose_overrides for k3s-apiserver, and a _grafana_environment marker
+        that the grafana composable applies to the grafana service.
+
+    Example:
+        modifications=[
+            k3s.enable_grafana_router(),
+            grafana.set_stack_id(1001),
+            grafana.register_aggregator_config(api_groups=[
+                {'group': 'myapp.ext.grafana.com', 'version': 'v1alpha1'},
+            ]),
+        ]
+    """
+    config_dir = os.path.dirname(__file__) + '/grafana-router'
+    return {
+        'services': {
+            'k3s-apiserver': {
+                'volumes': [
+                    # A config drop-in, because a 'command' override would replace the whole command.
+                    config_dir + '/k3s-config.yaml:/etc/rancher/k3s/config.yaml.d/grafana-router.yaml:ro',
+                    config_dir + '/tokens.csv:/etc/grafana-router/tokens.csv:ro',
+                ],
+            },
+            'grafana-router-token-exchange': {
+                'image': 'nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de',
+                'volumes': [
+                    config_dir + '/token-exchange.conf:/etc/nginx/conf.d/default.conf:ro',
+                ],
+                'restart': 'unless-stopped',
+            },
+        },
+        '_grafana_environment': {
+            # Grafana requires a value. The fake token exchange does not check it.
+            'GF_GRPC_CLIENT_AUTHENTICATION_TOKEN': 'dev-only-token-exchange-token',
+            'GF_GRPC_CLIENT_AUTHENTICATION_TOKEN_EXCHANGE_URL': 'http://grafana-router-token-exchange:8080/v1/sign-access-token',
+            'GF_GRAFANA_APISERVER_REMOTE_SERVICES_INSECURE': 'true',
+        },
+    }
+
 def copy_kubeconfig_local(cc, dest_path, resource_name='kubeconfig-copy'):
     """
     Creates a Tilt local_resource that waits for kubeconfig to be synced,
@@ -631,6 +695,7 @@ def _k3s_test_exports():
         'register_roles': register_roles,
         'create_namespace': create_namespace,
         'enable_in_cluster_config': enable_in_cluster_config,
+        'enable_grafana_router': enable_grafana_router,
         'copy_kubeconfig_local': copy_kubeconfig_local,
     }
 
