@@ -239,7 +239,7 @@ modifications=[
 **Your stack must also:**
 - use Grafana Enterprise 13.4.0 or later
 - turn on `appplugins.registerAPIServer`, in goff if goff is loaded, because Grafana then reads feature flags from goff
-- set a stack ID with `grafana.set_stack_id()`, because Grafana does not start without one in this setup
+- set a stack ID with `grafana.set_stack_id()`, because without one Grafana does not serve the k3s groups (it logs `remote services not mounted`)
 - for each `*.grafana.app` group, turn on the `aggregation.<group-with-dashes>.enabled` flag in goff
 
 **Security:** this is for local development and CI only. The token is a public constant, not a secret. Anyone who can reach the k3s port has full access to that k3s. k3s sees every request from Grafana as the same admin user, so k3s RBAC rules do not limit Grafana users.
